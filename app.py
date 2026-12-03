@@ -1,16 +1,28 @@
 #!/usr/bin/env python3
 """Line downtime tracker - backend.
 
-Run:  python3 app.py        (needs Python 3.8+, no extra packages)
-Open: http://<this-computer-ip>:8000 from any computer or phone on the same network.
+Local run:  python3 app.py     (uses the SQLite file downtime.db, no extra packages)
+Online run: set DATABASE_URL to a Postgres connection string (e.g. from Neon) and
+            install requirements.txt. The data then lives in Postgres and survives
+            every restart and redeploy.
 """
 import hashlib, json, os, re, secrets, socket, sqlite3, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+# Cloud servers run on UTC. Day boundaries on the dashboard must follow the factory clock.
+os.environ.setdefault("TZ", "Asia/Bangkok")
+if hasattr(time, "tzset"):
+    time.tzset()
+
 BASE = os.path.dirname(os.path.abspath(__file__))
-DB_FILE = os.path.join(BASE, "downtime.db")
+DB_FILE = os.environ.get("DB_FILE", os.path.join(BASE, "downtime.db"))
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 PORT = int(os.environ.get("PORT", 8000))
+
+if DATABASE_URL:
+    import psycopg                      # only needed online (see requirements.txt)
+    from psycopg.rows import dict_row
 
 # ---------------------------------------------------------------- configuration
 LINES = ["D11", "D12", "D14", "D22", "D23", "D25"]
@@ -45,29 +57,54 @@ USERS = {
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(username TEXT PRIMARY KEY, salt TEXT, pw TEXT, role TEXT);
-CREATE TABLE IF NOT EXISTS machines(id INTEGER PRIMARY KEY, line TEXT, type TEXT, code TEXT, no TEXT, UNIQUE(line, code));
+CREATE TABLE IF NOT EXISTS machines(id INTEGER PRIMARY KEY, line TEXT, type TEXT, code TEXT, "no" TEXT, UNIQUE(line, code));
 CREATE TABLE IF NOT EXISTS events(
-  id INTEGER PRIMARY KEY AUTOINCREMENT, machine_id INTEGER, line TEXT, type TEXT, no TEXT,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, machine_id INTEGER, line TEXT, type TEXT, "no" TEXT,
   status TEXT, requested_by TEXT, requested_ts INTEGER, owner TEXT, start_ts INTEGER, end_ts INTEGER,
   head TEXT, root_cause TEXT, action TEXT);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, username TEXT, role TEXT, ts INTEGER);
 CREATE TABLE IF NOT EXISTS cases(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, problem TEXT, solution TEXT, author TEXT, ts INTEGER);
 """
 
+# Postgres version of the same tables: auto-numbering ids, and 64-bit numbers for timestamps.
+PG_SCHEMA = SCHEMA.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY").replace("INTEGER", "BIGINT")
+
 
 def hash_pw(pw, salt):
     return hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), 100_000).hex()
 
 
+class DB:
+    """Same small interface for SQLite (local) and Postgres (online)."""
+
+    def __init__(self, conn, pg):
+        self.conn, self.pg = conn, pg
+
+    def execute(self, sql, params=()):
+        if self.pg:
+            sql = sql.replace("?", "%s")
+        return self.conn.execute(sql, params)
+
+    def commit(self):
+        self.conn.commit()
+
+    def close(self):
+        self.conn.close()
+
+
 def connect():
-    db = sqlite3.connect(DB_FILE, timeout=10)
-    db.row_factory = sqlite3.Row
-    return db
+    if DATABASE_URL:
+        return DB(psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=15), True)
+    conn = sqlite3.connect(DB_FILE, timeout=10)
+    conn.row_factory = sqlite3.Row
+    return DB(conn, False)
 
 
 def init_db():
     db = connect()
-    db.executescript(SCHEMA)
+    for statement in (PG_SCHEMA if db.pg else SCHEMA).split(";"):
+        if statement.strip():
+            db.execute(statement)
     for name, (pw, role) in USERS.items():
         if not db.execute("SELECT 1 FROM users WHERE username=?", (name,)).fetchone():
             salt = secrets.token_hex(16)
@@ -78,8 +115,8 @@ def init_db():
             mid += 1
             no = MACHINE_NO.get(f"{line}|{code}", f"{line}-{code}-01")
             db.execute(
-                "INSERT INTO machines(id,line,type,code,no) VALUES(?,?,?,?,?) "
-                "ON CONFLICT(line,code) DO UPDATE SET type=excluded.type, no=excluded.no",
+                "INSERT INTO machines(id,line,type,code,\"no\") VALUES(?,?,?,?,?) "
+                "ON CONFLICT(line,code) DO UPDATE SET type=excluded.type, \"no\"=excluded.\"no\"",
                 (mid, line, type_, code, no))
     db.commit()
     db.close()
@@ -214,18 +251,29 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         self.route("DELETE")
 
+    def do_HEAD(self):
+        # Uptime monitors often use HEAD. Answer 200 so the service counts as alive.
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def route(self, method):
         parsed = urlparse(self.path)
         path, self.query = parsed.path, parse_qs(parsed.query)
+        if path == "/healthz":
+            return self.reply({"ok": True})
         if not path.startswith("/api/"):
             return self.static(path)
-        db = connect()
+        db = None
         try:
+            db = connect()
             self.api(db, method, path[5:].strip("/"))
         except Exception as exc:  # keep the server alive on any bug
             self.reply({"error": f"Server error: {exc}"}, 500)
         finally:
-            db.close()
+            if db:
+                db.close()
 
     def static(self, path):
         if path in ("/", "/index.html"):
@@ -265,7 +313,7 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and p == "config":
             return self.reply({"lines": LINES, "types": [t for t, _ in TYPES], "heads": HEADS,
                                "username": name, "role": role, "now": now,
-                               "users": [r["username"] for r in db.execute("SELECT username FROM users ORDER BY rowid")]})
+                               "users": [r["username"] for r in db.execute("SELECT username FROM users ORDER BY username")]})
         if method == "POST" and p == "logout":
             db.execute("DELETE FROM sessions WHERE token=?", (self.headers["Authorization"][7:],))
             db.commit()
@@ -283,7 +331,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"error": "Machine not found"}, 404)
             if db.execute("SELECT 1 FROM events WHERE machine_id=? AND status IN ('requested','stopped')", (m["id"],)).fetchone():
                 return self.reply({"error": "This machine already has an open request or stop"}, 409)
-            db.execute("INSERT INTO events(machine_id,line,type,no,status,requested_by,requested_ts) VALUES(?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO events(machine_id,line,type,\"no\",status,requested_by,requested_ts) VALUES(?,?,?,?,?,?,?)",
                        (m["id"], m["line"], m["type"], m["no"], "requested", name, now))
             db.commit()
             return self.reply({"ok": True})
@@ -314,7 +362,7 @@ class Handler(BaseHTTPRequestHandler):
             if e:
                 db.execute("UPDATE events SET status='stopped', owner=?, start_ts=? WHERE id=?", (owner, now, e["id"]))
             else:
-                db.execute("INSERT INTO events(machine_id,line,type,no,status,owner,start_ts) VALUES(?,?,?,?,?,?,?)",
+                db.execute("INSERT INTO events(machine_id,line,type,\"no\",status,owner,start_ts) VALUES(?,?,?,?,?,?,?)",
                            (m["id"], m["line"], m["type"], m["no"], "stopped", owner, now))
             db.commit()
             return self.reply({"ok": True})
@@ -400,5 +448,6 @@ def lan_ip():
 
 if __name__ == "__main__":
     init_db()
-    print(f"Downtime tracker running.\n  This computer: http://localhost:{PORT}\n  Other devices: http://{lan_ip()}:{PORT}")
+    where = "Postgres (DATABASE_URL)" if DATABASE_URL else f"SQLite file {DB_FILE}"
+    print(f"Downtime tracker running. Database: {where}\n  This computer: http://localhost:{PORT}\n  Other devices: http://{lan_ip()}:{PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
