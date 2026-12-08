@@ -303,7 +303,7 @@ async function pDashboard(first) {
       <div class="pbar"><div><label for="per">Period</label><select id="per">${PRESETS.map(([k, l]) => `<option value="${k}"${k === P.preset ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
       <div class="cust" id="cust"${P.preset === 'custom' ? '' : ' hidden'}><div><label for="df">From</label><input type="date" id="df" value="${P.from}"></div><div><label for="dt">To</label><input type="date" id="dt" value="${P.to}"></div></div>
       <div class="plabel" id="plabel"></div>
-      <div class="xbtns"><button class="btn ghost sm" id="dxl">Export Excel (loss time logs)</button><button class="btn ghost sm" id="dpp">Export PowerPoint (top loss per line)</button></div></div><div id="dbody"></div>`;
+      <div class="xbtns"><button class="btn ghost sm" id="dxl">Export Excel </button><button class="btn ghost sm" id="dpp">Export PowerPoint </button></div></div><div id="dbody"></div>`;
     const range = () => { const r = periodRange(); return `from=${r.from}&to=${r.to}`; };
     $('#dxl').onclick = e => download('export/xlsx?' + range(), 'Loss_time_logs.xlsx', e.currentTarget);
     $('#dpp').onclick = e => download('export/pptx?' + range(), 'Top_loss_time.pptx', e.currentTarget);
