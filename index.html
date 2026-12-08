@@ -254,7 +254,7 @@ const lineLegend = () => `<div class="legend" style="margin:0 0 10px"><b>Line co
 async function pDashboard(first) {
   if (first || !$('#per')) {
     const P = S.period;
-    $('#main').innerHTML = `<h2>Dashboard</h2><p class="sub">Machine downtime summary for the selected period. Figures in brackets are the number of stops.</p>
+    $('#main').innerHTML = `<h2>Dashboard</h2><p class="sub">Machine downtime summary for the selected period.</p>
       <div class="pbar"><div><label for="per">Period</label><select id="per">${PRESETS.map(([k, l]) => `<option value="${k}"${k === P.preset ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
       <div class="cust" id="cust"${P.preset === 'custom' ? '' : ' hidden'}><div><label for="df">From</label><input type="date" id="df" value="${P.from}"></div><div><label for="dt">To</label><input type="date" id="dt" value="${P.to}"></div></div>
       <div class="plabel" id="plabel"></div></div><div id="dbody"></div>`;
@@ -363,7 +363,7 @@ async function pHistory(first) {
   const d = await api('history');
   S.hist = d.events.map(e => ({ ...e, time: e.start_ts || e.requested_ts, seconds: e.start_ts ? (e.end_ts || nowSec()) - e.start_ts : 0 }));
   if (first || !$('#hbody')) {
-    $('#main').innerHTML = `<h2>History</h2><p class="sub">Choose a period and filters, and click a column heading to sort. Records are placed by the time the stop (or request) started.</p><div class="filters">
+    $('#main').innerHTML = `<h2>History</h2><p class="sub">Choose a period and filters, and click a column heading to sort. Records are placed by the time the stop started.</p><div class="filters">
       <select id="fp" aria-label="Period">${[['all', 'All time'], ...PRESETS].map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
       <span class="cust" id="fcust" hidden><input type="date" id="fdf" aria-label="From date"><input type="date" id="fdt" aria-label="To date"></span>
       <select id="fl" aria-label="Line"><option value="">All lines</option>${(S.cfg.all_lines || S.cfg.lines).map(l => `<option>${esc(l)}</option>`).join('')}</select>
