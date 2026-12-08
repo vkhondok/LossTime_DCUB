@@ -297,7 +297,7 @@ async function pMachines(first) {
   const isStatus = S.page === 'status', lines = S.cfg.lines;
   if (first || !$('#tabs')) {
     $('#main').innerHTML = `<h2>${isStatus ? 'Machine status' : 'Request'}</h2>
-      <p class="sub">${isStatus ? 'Stop a machine when it has a problem. When the repair is finished, record the cause and action to start it again.' : 'Select a machine that has a problem and send a request to ME. You do not need to describe the problem.'}</p>
+      <p class="sub">${isStatus ? 'Stop a machine when it has a problem. When the repair is finished, record the cause and action to start it again.' : 'Select a machine that has a problem and send a request to ME.'}</p>
       <div class="tabs" id="tabs" role="tablist"></div><div id="lines"></div>`;
     $('#tabs').innerHTML = ['all', ...lines].map(l => `<button role="tab" data-l="${l}" aria-selected="${S.line === l}">${l === 'all' ? 'All lines' : l}</button>`).join('');
     $('#tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.line = b.dataset.l; document.querySelectorAll('#tabs button').forEach(x => x.setAttribute('aria-selected', x.dataset.l === S.line)); draw(); };
