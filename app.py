@@ -51,9 +51,9 @@ HEADS = ["Mechanical breakdown", "Electrical / sensor fault", "Software / progra
 # username -> (default password, role). Only used when the account does not exist yet,
 # so set ADMIN_PASSWORD / ME_PASSWORD / OPERATOR_PASSWORD before the first start.
 USERS = {
-    "admin": (os.environ.get("ADMIN_PASSWORD", "0000"), "admin"),
-    "me": (os.environ.get("ME_PASSWORD", "1111"), "me"),
-    "operator": (os.environ.get("OPERATOR_PASSWORD", "2222"), "operator"),
+    "admin": (os.environ.get("ADMIN_PASSWORD", "0000"), "Admin"),
+    "me": (os.environ.get("ME_PASSWORD", "1111"), "ME"),
+    "operator": (os.environ.get("OPERATOR_PASSWORD", "2222"), "OP"),
 }
 
 # The old "no" (machine number) columns stay in the tables so databases made earlier keep working.
